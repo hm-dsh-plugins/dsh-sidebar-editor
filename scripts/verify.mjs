@@ -86,12 +86,22 @@ const routes = new Map()
 const effects = []
 
 /**
+ * Workspace per live session. `session-3` names a directory that does not exist,
+ * which is what a restored layout looks like after its project was removed.
+ */
+const workspaces = new Map([
+  ['session-1', workspace],
+  ['session-3', join(workspace, 'gone')],
+])
+
+/**
  * Stands in for the persistence backend: it knows `session-2`, which is never
  * live in this run and so can only be resolved through this route. The shape is
  * the real one — `{ header, revision }`, with the workspace under `header`.
  */
 const persistence = {
   async stat(sessionId) {
+    if (sessionId === 'session-5') throw Object.assign(new Error('EIO: i/o error, stat'), { code: 'EIO' })
     return sessionId === 'session-2' ? { header: { cwd: workspace }, revision: 1 } : undefined
   },
 }
@@ -107,7 +117,8 @@ const ctx = {
   },
   sessions: {
     get(sessionId) {
-      return sessionId === 'session-1' ? { header: { cwd: workspace } } : undefined
+      const cwd = workspaces.get(sessionId)
+      return cwd === undefined ? undefined : { header: { cwd } }
     },
   },
   connection: {
@@ -210,20 +221,50 @@ try {
   result = await call('read', { sessionId: 'session-1', path: 'escape-link/escaped.txt' })
   ok(result.status === 200 && result.body.text === 'escaped\n', 'the same link reads back', result)
 
-  // `..` is just path arithmetic; what it lands on is an ordinary file — here
-  // the directory above this run's temporary workspace.
-  const aboveWorkspace = dirname(dirname(workspace))
-  await mkdir(aboveWorkspace, { recursive: true })
-  const climbedTo = join(aboveWorkspace, 'dsh-sidebar-editor-climb.txt')
-  await writeFile(climbedTo, 'climbed\n')
-  const climb = join('..', '..', 'dsh-sidebar-editor-climb.txt')
-  result = await call('read', { sessionId: 'session-1', path: climb })
-  ok(result.status === 200 && result.body.text === 'climbed\n', 'a traversal that climbs out of the workspace reads', result.body?.text)
-  await rm(climbedTo, { force: true })
+  // `..` is just path arithmetic; what it lands on is an ordinary file. This
+  // session's workspace sits two levels below a private base, so the climb stays
+  // inside the temporary tree instead of writing into the user's own folders.
+  const climbBase = await mkdtemp(join(tmpdir(), 'dsh-sidebar-editor-climb-'))
+  try {
+    const nested = join(climbBase, 'a', 'b')
+    await mkdir(nested, { recursive: true })
+    workspaces.set('session-4', nested)
+    await writeFile(join(climbBase, 'climbed.txt'), 'climbed\n')
+    result = await call('read', { sessionId: 'session-4', path: join('..', '..', 'climbed.txt') })
+    ok(result.status === 200 && result.body.text === 'climbed\n', 'a traversal that climbs out of the workspace reads', result.body?.text)
+  } finally {
+    workspaces.delete('session-4')
+    await rm(climbBase, { recursive: true, force: true })
+  }
 } finally {
   await rm(join(workspace, 'escape-link'), { recursive: true, force: true })
   await rm(outside, { recursive: true, force: true })
 }
+
+// A workspace that no longer exists must not take absolute paths with it: a
+// session restored from a layout whose project directory was deleted still opens
+// the file it names by path, exactly as the shipped preview does.
+const orphan = await mkdtemp(join(tmpdir(), 'dsh-sidebar-editor-orphan-'))
+try {
+  await writeFile(join(orphan, 'still-here.txt'), 'reachable\n')
+  result = await call('read', { sessionId: 'session-3', path: join(orphan, 'still-here.txt') })
+  ok(result.status === 200 && result.body.text === 'reachable\n', 'an absolute path opens without a workspace', result.body?.text)
+  result = await call('read', { sessionId: 'session-3', path: 'notes.txt' })
+  ok(result.status === 404 && result.body.code === 'unknown-session', 'a relative path still needs the workspace', result)
+} finally {
+  await rm(orphan, { recursive: true, force: true })
+}
+
+// A write whose target is a directory answers like a read of one, rather than
+// surfacing the rename's I/O error.
+await mkdir(join(workspace, 'write-dir'), { recursive: true })
+result = await call('write', { sessionId: 'session-1', path: 'write-dir', text: 'x\n' })
+ok(result.status === 404 && result.body.code === 'not-found', 'writing to a directory reports not-found', result)
+
+// A persistence failure while resolving a relative path has to answer in JSON.
+// Letting it reject gave the browser an empty 400 it could only read as `HTTP 400`.
+result = await call('read', { sessionId: 'session-5', path: 'notes.txt' })
+ok(result.status === 500 && result.body.code === 'io-error', 'a persistence failure answers io-error', result)
 
 // A read-only target is refused by its reason, not by a rename that fails later.
 await writeFile(join(workspace, 'readonly.txt'), 'locked\n')
@@ -390,6 +431,22 @@ eq(
 await rm(bumpDirectory, { recursive: true, force: true })
 
 // ---------------------------------------------------------------------------
+// Line-ending detection
+// ---------------------------------------------------------------------------
+
+// A pure module, imported from source: this is the rule a save's separators come
+// from, and the bundle that ships it is checked separately further down.
+console.log('\nline endings: what a save would write')
+const { detectLineEnding } = await import(pathToFileURL(join(root, 'src', 'client', 'line-endings.js')).href)
+eq(detectLineEnding('a\r\nb\r\nc\r\n'), '\r\n', 'a CRLF file keeps CRLF')
+eq(detectLineEnding('a\nb\nc\n'), '\n', 'an LF file keeps LF')
+eq(detectLineEnding('a\rb\rc\r'), '\r', 'a CR file keeps CR')
+eq(detectLineEnding('a\r\nb\r\nc\r\nx\ry\rz'), '\r\n', 'a CRLF majority keeps CRLF')
+// A tie falls back to LF rather than rewriting the CRLF sections into CR.
+eq(detectLineEnding('a\r\nb\rc\r\nd\r'), '\n', 'a CRLF/CR tie stays LF')
+eq(detectLineEnding(''), '\n', 'a file with no separator defaults to LF')
+
+// ---------------------------------------------------------------------------
 // The browser half
 // ---------------------------------------------------------------------------
 
@@ -482,10 +539,15 @@ bundle.apply(clientCtx)
 eq(registrations.previews.length, 1, 'registers exactly one renderer definition')
 const definition = registrations.previews[0]
 ok(definition.id === 'dsh-sidebar-editor', 'renderer id is the package name', definition.id)
-// The preview opens a file with its own viewer and lists plugin renderers in
-// the menu; claiming the `extension` band (the default when `priority` is
-// absent) would make this editor the renderer every text file opens with.
-ok(definition.priority === 'builtin', 'stays in the builtin band, so a file still opens with the default viewer', definition.priority)
+// Same-suffix competition with a product viewer is decided by band: `builtin`
+// puts this renderer behind it, so those files open with the preview's viewer.
+// Claiming `extension` (the default when `priority` is absent) would put the
+// editor in front of every file the preview also declares.
+ok(definition.priority === 'builtin', 'a suffix the preview also declares opens with the preview viewer', definition.priority)
+// A suffix only this package declares has no viewer to fall behind, so the
+// editor remains the default for it. That is stated in the README; this check
+// holds the declaration still, so changing it without the documentation goes red.
+ok(definition.extensions.includes('txt'), 'a plain-text-only suffix still defaults to the editor', definition.extensions.includes('txt'))
 ok(definition.loading === 'renderer', 'the body loads its own content')
 ok(definition.wrap === true, 'the body consumes the wrap preference')
 ok(typeof definition.title === 'function' && definition.title().length > 0, 'the renderer has a title', definition.title?.())

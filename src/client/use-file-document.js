@@ -110,10 +110,15 @@ export function useFileDocument({ file, content, viewRef, rootRef, lineRef }) {
   /**
    * Read the file and put it into the editor.
    *
-   * A reload that arrives while the user has unsaved edits — the owner bumps its
-   * revision when the file changes underneath the tab — must not throw those
-   * edits away. It parks them in the same conflict state a refused save uses, so
-   * the toolbar offers overwrite-or-reload and the choice stays with the user.
+   * A refresh arrives from two places and they mean different things. The user
+   * asks for one (retry, discard changes), and that is always honoured. The
+   * owner asks for one whenever the file's metadata moves, which is what every
+   * save here does; if the disk then holds what this hook already knows, nothing
+   * is replaced — the caret, the unsaved edits, the dirty flag and the save time
+   * all stay. Only a refresh carrying bytes this hook has not seen is an outside
+   * change, and that one never throws unsaved edits away without asking: it
+   * parks them in the conflict state a refused save uses, so the choice stays
+   * with the user.
    * @param {AbortSignal} [signal] - cancellation.
    * @param {{ discardEdits?: boolean }} [options] - discard unsaved edits without asking.
    */
@@ -124,15 +129,33 @@ export function useFileDocument({ file, content, viewRef, rootRef, lineRef }) {
         setFailure({ code: 'unsupported-address', message: 'This tab does not address a workspace file.' })
         return
       }
-      if (options?.discardEdits !== true && dirtyRef.current) {
-        setSave({ state: SAVE.conflict, at: undefined })
-        return
-      }
-      setPhase('loading')
       setFailure(undefined)
       try {
         const result = await callHost('read', { sessionId: file.sessionId, path: file.path }, signal)
         if (signal?.aborted === true) return
+        // Read first, then decide what this refresh means. The owner reloads a
+        // renderer whenever the file's metadata moves — every save this editor
+        // makes does that — so "the owner asked again" is not by itself new
+        // content: the disk usually holds exactly what is already known here.
+        //
+        // The bytes decide, not the reported versions: the two sides name
+        // versions in different namespaces, so a version can never prove that
+        // nothing changed, while the text can.
+        const view = viewRef.current
+        const incoming = Text.of(result.text.split(LINE_BREAK))
+        const known = baselineRef.current
+        if (options?.discardEdits !== true && known !== null && incoming.eq(known)) {
+          // Nothing on disk moved: keep the caret, the unsaved edits, the dirty
+          // flag and the save time. Only the version is refreshed, because that
+          // is what the next save guards against.
+          versionRef.current = result.version
+          contentRef.current?.loaded?.(result.version)
+          return
+        }
+        if (options?.discardEdits !== true && dirtyRef.current) {
+          setSave({ state: SAVE.conflict, at: undefined })
+          return
+        }
         versionRef.current = result.version
         bomRef.current = result.bom === true
         setSave({ state: SAVE.idle, at: undefined })
@@ -144,7 +167,6 @@ export function useFileDocument({ file, content, viewRef, rootRef, lineRef }) {
         lineEndingRef.current = ending
         baselineLineEndingRef.current = ending
         setLineEnding(ending)
-        const view = viewRef.current
         // A reload whose text matches what the editor already holds is a no-op,
         // and dispatching it anyway would throw away the caret and the scroll
         // position for nothing — which is precisely what used to happen on save,
@@ -219,9 +241,11 @@ export function useFileDocument({ file, content, viewRef, rootRef, lineRef }) {
           bom: bomRef.current,
         })
         versionRef.current = result.version
-        // Tell the owner the editor is showing this version now. Without it the
-        // owner still holds the pre-save version, sees the file move on disk,
-        // and reloads the preview underneath the user right after every save.
+        // Tell the owner which version is on screen: the renderer's loading
+        // state ends on this report. It does not stop the owner's own reload —
+        // that compares this package's version token with the one it derives for
+        // itself, and the two never match — so `load` is what keeps that reload
+        // from landing on the caret.
         contentRef.current?.loaded?.(result.version)
         baselineRef.current = sent
         baselineLineEndingRef.current = sentEnding

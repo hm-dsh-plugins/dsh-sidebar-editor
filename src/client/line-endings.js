@@ -41,11 +41,13 @@ export function detectLineEnding(text) {
       lf += 1
     }
   }
-  // On a tie the ending that was already the default wins, so a file mixing
-  // CRLF and LF by accident keeps the LF behaviour it had before CR existed
-  // here. CR has to win outright to be selected: it is the rarest of the three.
+  // Only a strict majority selects CRLF or CR. On any tie — including CRLF
+  // against CR, which is what a file joining an old CR section with a CRLF one
+  // looks like — the answer stays LF, the default this file had before CR was
+  // counted at all. Rewriting such a file into either of the two would be a
+  // silent byte change made on a guess.
   if (crlf > lf && crlf > cr) return CRLF
-  if (cr > lf) return CR
+  if (cr > lf && cr > crlf) return CR
   return LF
 }
 

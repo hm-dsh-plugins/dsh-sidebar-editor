@@ -107,6 +107,10 @@ globalThis.fetch = async (url, init) => {
       return { ok: false, status: 500, json: async () => refusal }
     }
     if (writeDelayMs > 0) await new Promise((resolveTick) => setTimeout(resolveTick, writeDelayMs))
+    // A real Host leaves the bytes on disk, and the owner's own reload reads
+    // them back; without this the fake would answer every later read with the
+    // pre-save text and hide what a save actually published.
+    servedText = body.text
     return { ok: true, status: 200, json: async () => ({ absolutePath: FILE_PATH, version: '124', bytes: Buffer.byteLength(body.text), bom: servedBom }) }
   }
   return { ok: false, status: 404, json: async () => ({ code: 'unknown-action', message: 'no' }) }
@@ -239,7 +243,7 @@ ok(writes().length === 1, 'saving after the switch sends one write', writes().le
 ok(writes()[0]?.body.text.includes('\r') === false, 'the LF choice writes LF', writes()[0]?.body.text.slice(0, 48))
 ok(
   reportedVersions.includes('124'),
-  'a save tells the owner which version is on screen, so the preview has nothing to refresh',
+  'a save reports the version it produced to the owner',
   reportedVersions,
 )
 // The instant a save happened is part of the report, in one fixed shape: a
@@ -459,6 +463,89 @@ ok(
 await act(async () => {
   retryRoot.unmount()
 })
+
+// ---------------------------------------------------------------------------
+// A refresh the owner sends after this editor's own save
+// ---------------------------------------------------------------------------
+
+// Every save moves the file's metadata, and the owner answers that by rebuilding
+// the renderer. The reload it triggers must not be mistaken for an outside
+// change: the bytes it reads back are the ones the save just wrote.
+servedText = 'alpha\r\nbeta\r\n'
+const savedHost = dom.window.document.createElement('div')
+dom.window.document.body.appendChild(savedHost)
+let savedRoot
+await act(async () => {
+  savedRoot = createRoot(savedHost)
+  savedRoot.render(react.createElement(EditorBody, ownerProps(rendererContent)))
+})
+await act(async () => {
+  await new Promise((resolveTick) => setTimeout(resolveTick, 60))
+})
+
+/** Click one button of one body, letting whatever it starts settle. */
+async function clickIn(host, label) {
+  const button = [...host.querySelectorAll('button')].find((node) => node.textContent.trim() === label)
+  await act(async () => {
+    button.click()
+    await new Promise((resolveTick) => setTimeout(resolveTick, 40))
+  })
+}
+
+const savedView = savedHost.querySelector('.cm-content')?.cmTile?.root?.view
+await act(async () => {
+  savedView.dispatch({ changes: { from: 0, insert: 'first-edit\n' } })
+  await new Promise((resolveTick) => setTimeout(resolveTick, 30))
+})
+await clickIn(savedHost, '保存')
+const afterSave = savedHost.querySelector('.dsh-editor-status')?.textContent ?? ''
+ok(/^已保存（\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}）$/.test(afterSave), 'a save reports its own instant', afterSave)
+
+await act(async () => {
+  savedRoot.render(react.createElement(EditorBody, ownerProps({ ...rendererContent, revision: 7 })))
+  await new Promise((resolveTick) => setTimeout(resolveTick, 90))
+})
+ok(
+  savedHost.querySelector('.dsh-editor-conflict') === null,
+  'a refresh carrying the bytes this editor just saved asks nothing',
+  savedHost.querySelector('.dsh-editor-conflict')?.textContent,
+)
+ok(
+  /^已保存（/.test(savedHost.querySelector('.dsh-editor-status')?.textContent ?? ''),
+  'that refresh leaves the save time in the toolbar',
+  savedHost.querySelector('.dsh-editor-status')?.textContent,
+)
+
+// Typing after a save is unsaved work, not a conflict: the disk still holds what
+// the save wrote, so nothing outside touched the file.
+await act(async () => {
+  savedView.dispatch({ changes: { from: 0, insert: 'after-save\n' } })
+  await new Promise((resolveTick) => setTimeout(resolveTick, 30))
+})
+await act(async () => {
+  savedRoot.render(react.createElement(EditorBody, ownerProps({ ...rendererContent, revision: 8 })))
+  await new Promise((resolveTick) => setTimeout(resolveTick, 90))
+})
+ok(
+  savedHost.querySelector('.dsh-editor-conflict') === null,
+  'typing after a save is not reported as a conflict',
+  savedHost.querySelector('.dsh-editor-conflict')?.textContent,
+)
+ok(
+  savedView.state.doc.toString().includes('after-save'),
+  'and those keystrokes are still in the document',
+  savedView.state.doc.toString().slice(0, 40),
+)
+ok(
+  savedHost.querySelector('.dsh-editor-status')?.textContent === '未保存',
+  'the toolbar still says unsaved',
+  savedHost.querySelector('.dsh-editor-status')?.textContent,
+)
+
+await act(async () => {
+  savedRoot.unmount()
+})
+savedHost.remove()
 
 // ---------------------------------------------------------------------------
 // Scroll position

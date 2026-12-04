@@ -3,13 +3,17 @@
  *
  * The web client's document preview is read-only by construction: the
  * `workspaceFiles` Remote namespace exposes no mutation operation at all. This
- * plugin adds the one capability an editor needs — an authenticated,
- * workspace-confined text read/write route on the shared `/api` channel — and
- * nothing else. The browser half owns every piece of UI.
+ * plugin adds the one capability an editor needs — an authenticated text
+ * read/write route on the shared `/api` channel — and nothing else. The browser
+ * half owns every piece of UI.
+ *
+ * The route is reachable only by an owner-authenticated client, and it takes the
+ * paths that client names: relative ones resolve against the session workspace,
+ * absolute ones stand on their own. What it will not do is open a directory.
  *
  * This file is only the wiring. The route's contract lives in
  * [`host/protocol.js`](host/protocol.js), its dispatch in
- * [`host/route.js`](host/route.js), path confinement in
+ * [`host/route.js`](host/route.js), path resolution in
  * [`host/workspace-path.js`](host/workspace-path.js), and the file operations
  * themselves in [`host/text-file.js`](host/text-file.js).
  */

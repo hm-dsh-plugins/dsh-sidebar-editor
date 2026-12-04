@@ -69,12 +69,15 @@ export async function bumpVersion(root = ROOT) {
   }
   const version = nextVersion(manifest.version, today())
   manifest.version = version
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   // The lock file states the package's own version twice, and a lock that
   // disagrees with its manifest makes `npm ci` refuse to run.
   lock.version = version
   if (lock.packages?.[''] !== undefined) lock.packages[''].version = version
+  // The manifest is written last: it is the file every other tool reads, so a
+  // failure while writing the lock has to leave it on the old version rather
+  // than half a release ahead with a number already spent.
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`, 'utf8')
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   return version
 }
 
