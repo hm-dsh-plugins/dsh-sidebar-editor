@@ -8,9 +8,9 @@
  * carries today's date is incremented; anything else — an older date, or a
  * version from before this scheme — starts that day's count at 1.
  *
- * Month and day carry no leading zero on purpose: semver forbids one in the
- * numeric part of a prerelease identifier, so `2026.12.05-1` is not a valid
- * version and the plugin index cannot parse it.
+ * Month and day carry no leading zero on purpose: semver forbids one in any of
+ * the three integer fields, so `2026.12.05-1` is not a valid version to begin
+ * with and the plugin index cannot parse it.
  *
  * Run by hand before a release (`npm run bump`), never from `build`: rebuilding
  * is not shipping, and a build that rewrote `package.json` would leave every
