@@ -396,6 +396,11 @@ eq(bump.nextVersion('2026.11.21-3', '2026.11.21'), '2026.11.21-4', 'a version fr
 eq(bump.nextVersion('2026.11.20-9', '2026.11.21'), '2026.11.21-1', 'the first release of a new day starts at one')
 eq(bump.nextVersion('0.2.0', '2026.11.21'), '2026.11.21-1', 'a version from before the dated scheme starts at one')
 eq(bump.today(new Date(2026, 10, 21, 23, 30, 0)), '2026.11.21', 'the day is the local one, at any hour')
+// A leading zero in the month or day makes the version an invalid semver
+// prerelease, which the plugin index refuses to parse.
+eq(bump.today(new Date(2026, 11, 5, 3, 0, 0)), '2026.12.5', 'the dated form carries no leading zero')
+eq(bump.nextVersion('2026.12.5-1', '2026.12.5'), '2026.12.5-2', 'a version from the same day counts up without padding')
+eq(bump.nextVersion('2026.12.05-2', '2026.12.5'), '2026.12.5-3', 'a padded version already in the manifest still counts as today')
 const bumpDirectory = await mkdtemp(join(tmpdir(), 'dsh-sidebar-editor-bump-'))
 await writeFile(join(bumpDirectory, 'package.json'), `${JSON.stringify({ name: 'x', version: '2000.01.01-9' }, null, 2)}\n`, 'utf8')
 await writeFile(

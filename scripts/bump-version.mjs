@@ -1,12 +1,16 @@
 /**
  * Move the package version to today's dated form.
  *
- * The version is `yyyy.MM.dd-x`, where `x` counts the releases shipped that day:
+ * The version is `yyyy.M.d-x`, where `x` counts the releases shipped that day:
  * the first release of 2026-11-21 is `2026.11.21-1`, the next one
- * `2026.11.21-2`, and the first release of the following day starts over at
- * `2026.11.22-1`. A version that already carries today's date is incremented;
- * anything else — an older date, or a version from before this scheme — starts
- * that day's count at 1.
+ * `2026.11.21-2`, the first of 2026-12-05 is `2026.12.5-1`, and the first
+ * release of the following day starts over at `-1`. A version that already
+ * carries today's date is incremented; anything else — an older date, or a
+ * version from before this scheme — starts that day's count at 1.
+ *
+ * Month and day carry no leading zero on purpose: semver forbids one in the
+ * numeric part of a prerelease identifier, so `2026.12.05-1` is not a valid
+ * version and the plugin index cannot parse it.
  *
  * Run by hand before a release (`npm run bump`), never from `build`: rebuilding
  * is not shipping, and a build that rewrote `package.json` would leave every
@@ -23,17 +27,16 @@ import { fileURLToPath } from 'node:url'
 /** This script's own package root, used when no other directory is named. */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The dated version shape this script maintains. */
-const DATED = /^(\d{4})\.(\d{2})\.(\d{2})-(\d+)$/
+/** The dated version shape this script maintains; a padded month is still read. */
+const DATED = /^(\d{4})\.(\d{1,2})\.(\d{1,2})-(\d+)$/
 
 /**
  * The day an instant falls on, in the local time zone.
  * @param {Date} [now] - the instant; defaults to now.
- * @returns {string} `yyyy.MM.dd`.
+ * @returns {string} `yyyy.M.d`, with no leading zeros.
  */
 export function today(now = new Date()) {
-  const pad = (value) => String(value).padStart(2, '0')
-  return `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())}`
+  return `${now.getFullYear()}.${now.getMonth() + 1}.${now.getDate()}`
 }
 
 /**
@@ -44,9 +47,11 @@ export function today(now = new Date()) {
  */
 export function nextVersion(current, day) {
   const matched = DATED.exec(current)
-  const build = matched !== null && `${matched[1]}.${matched[2]}.${matched[3]}` === day
-    ? Number(matched[4]) + 1
-    : 1
+  // A version written before the zeros were dropped — `2026.12.05-3` — names the
+  // same day, so it is normalized before the comparison rather than treated as
+  // an older release.
+  const named = matched === null ? '' : `${Number(matched[1])}.${Number(matched[2])}.${Number(matched[3])}`
+  const build = named === day ? Number(matched[4]) + 1 : 1
   return `${day}-${build}`
 }
 
