@@ -1,6 +1,6 @@
 {
   "name": "dsh-sidebar-editor",
-  "version": "2026.12.5-1",
+  "version": "2026.12.30-1",
   "description": "CodeMirror-based editable file renderer for the DeepSeek Harness web client: open a text file in the right Sidebar, edit it like a notepad, save with Ctrl/Cmd+S.",
   "type": "module",
   "author": "dsh-sidebar-editor contributors",
@@ -59,7 +59,7 @@
     "@deepseek-ai/cordis": "^4.1.0"
   },
   "engines": {
-    "dsh": ">=0.2.0 <0.3.0",
+    "dsh": "^0.4.1-alpha.1",
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "devDependencies": {
@@ -81,7 +81,7 @@
     "@lezer/highlight": "^1.2.5",
     "esbuild": "^0.28.2",
     "jsdom": "^31.0.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

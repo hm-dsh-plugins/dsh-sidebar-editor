@@ -8,6 +8,8 @@ DSH 自带的文件预览是**只读**的，这是它的设计：`@deepseek-ai/d
 
 这个插件补上缺的那一半：一个可编辑的渲染器 + 一条供它读写的 Host 路由。
 
+需要 DSH `^0.4.1-alpha.1`（`engines.dsh`），已在 0.4.1-alpha.1 上验证。
+
 ```
 点开文件 → 按预览的默认方式看 → 从渲染器下拉选「编辑器」→ 改 → Ctrl/Cmd+S
 ```
@@ -323,7 +325,7 @@ npm run bump                   # 发布前：版本号 +1（见下）
 | 打浏览器那一半 | esbuild 0.28 |
 | 挂载测试的 DOM | jsdom 31（要求 Node 22.22+ / 24.15+ / 26+，`engines` 里写死了同一条） |
 | 编辑器与语法 | CodeMirror 6（`view` 6.43 / `state` 6.7 / `language` 6.13） |
-| 测试时真挂组件 | React 18.3 —— 和 DSH 客户端同一个大版本，生产里它是外部模块，不进 bundle |
+| 测试时真挂组件 | React 19.3 —— 和 DSH 客户端同一个大版本，生产里它是外部模块，不进 bundle |
 
 `npm install --ignore-scripts` 也能用：构建脚本直接调 `node_modules/@esbuild/<platform>/esbuild.exe`，
 不依赖 esbuild 的 postinstall。`.npmrc` 里开了 `engine-strict=true`——Node 太旧时是**装不上**，
